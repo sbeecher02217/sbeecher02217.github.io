@@ -80,7 +80,7 @@ async function handleReturn() {
     if (d.pages && d.pages.length) {
       const pg = d.pages.find(x => x.ig_id) || d.pages[0];
       acct = pg; store.set("meta_acct", JSON.stringify(pg));
-    } else alert("Facebook login failed: " + (errText(d) || "no Page found. Make sure the Page was selected in the login window."));
+    } else alert("Facebook login failed: " + (errText(d) || "no Page found.") + "\n\nDETAILS (send me a screenshot of this):\n" + JSON.stringify(d.debug || d));
   } else if (p.get("error")) {
     history.replaceState({}, "", REDIRECT);
   }
