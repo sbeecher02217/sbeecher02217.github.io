@@ -83,8 +83,8 @@ $("btnSend").onclick = async () => {
     const { upload_url, publish_id } = init.data;
     log("Sending video (" + (f.size/1048576).toFixed(1) + " MB)...");
     const up = await fetch(WORKER_URL + "/upload", { method:"POST", headers:{ "X-Upload-Url": upload_url, "X-Content-Range": `bytes 0-${f.size-1}/${f.size}` }, body: f });
-    const ud = await up.json();
-    if (!up.ok) throw new Error("Upload failed (" + ud.status + ")");
+    const raw = await up.text(); let ud = {}; try { ud = JSON.parse(raw); } catch (_) {}
+    if (!up.ok) throw new Error("Upload failed (helper " + up.status + "): " + (ud.error || ("TikTok " + ud.status + " " + (ud.text||"")) || raw.slice(0,200)));
     log("Upload sent. Checking status...");
     for (let i=0;i<20;i++) {
       await new Promise(r=>setTimeout(r,2000));
