@@ -28,6 +28,8 @@ a{color:var(--acc)}
 <div class="box" id="post" hidden>
   <p><strong>Step 2.</strong> Choose a clip, check the caption, then approve where it goes.</p>
   <p class="mut" id="who"></p>
+  <div id="clipper" class="mut"></div>
+  <p class="mut">Or choose a clip file yourself:</p>
   <input type="file" id="file" accept="video/mp4">
   <p class="mut">Caption (paste it, or load the .txt file saved next to the clip):</p>
   <input type="file" id="capfile" accept=".txt">
@@ -37,6 +39,7 @@ a{color:var(--acc)}
     <button id="btnIg" disabled>Approve: post to Instagram Reels</button>
   </div>
   <div id="log"></div>
+  <p class="mut"><a href="#" id="disc">Disconnect this browser from Facebook</a></p>
 </div>
 
 <footer><a href="terms.html">Terms of Service</a> · <a href="privacy.html">Privacy Policy</a> · <a href="./">TikTok</a></footer>
@@ -53,8 +56,9 @@ const GV         = "v26.0";
 const $ = id => document.getElementById(id);
 const log = (m, c="") => { const d=document.createElement("div"); d.textContent=m; if(c) d.className=c; $("log").appendChild(d); };
 const store = { get:k=>{try{return sessionStorage.getItem(k)}catch{return null}}, set:(k,v)=>{try{sessionStorage.setItem(k,v)}catch{}} };
+const keep  = { get:k=>{try{return localStorage.getItem(k)}catch{return null}}, set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}}, del:k=>{try{localStorage.removeItem(k)}catch{}} };
 let acct = null;
-try { acct = JSON.parse(store.get("meta_acct") || "null"); } catch (_) {}
+try { acct = JSON.parse(keep.get("meta_acct") || "null"); } catch (_) {}
 
 $("btnConnect").onclick = () => {
   const state = crypto.randomUUID();
@@ -79,7 +83,7 @@ async function handleReturn() {
     history.replaceState({}, "", REDIRECT);
     if (d.pages && d.pages.length) {
       const pg = d.pages.find(x => x.ig_id) || d.pages[0];
-      acct = pg; store.set("meta_acct", JSON.stringify(pg));
+      acct = pg; keep.set("meta_acct", JSON.stringify(pg));
     } else alert("Facebook login failed: " + (errText(d) || "no Page found.") + "\n\nDETAILS (send me a screenshot of this):\n" + JSON.stringify(d.debug || d));
   } else if (p.get("error")) {
     history.replaceState({}, "", REDIRECT);
@@ -91,15 +95,67 @@ async function handleReturn() {
   }
 }
 
-const ready = () => !!($("file").files.length && acct);
+let clipFile = null;                               // a clip loaded from the clipper on this PC
+const theFile = () => clipFile || ($("file").files[0] || null);
+const ready = () => !!(theFile() && acct);
 const refresh = () => { $("btnFb").disabled = !ready(); $("btnIg").disabled = !(ready() && acct.ig_id); };
-$("file").onchange = refresh;
+$("file").onchange = () => { clipFile = null; showClipper(); refresh(); };
 $("capfile").onchange = async () => { const f = $("capfile").files[0]; if (f) $("caption").value = (await f.text()).trim(); };
+$("disc").onclick = e => { e.preventDefault(); keep.del("meta_acct"); acct = null; location.reload(); };
 
-function busy(on){ $("btnFb").disabled = on || !ready(); $("btnIg").disabled = on || !(ready() && acct.ig_id); }
+// ===== Clips from the clipper running on this PC (optional; this PC only) =====
+const CLIPPER = "http://127.0.0.1:8765";
+let clips = [], clipperUp = false, seen = null, loadedName = "";
+function showClipper() {
+  const el = $("clipper"); el.textContent = "";
+  if (!clipperUp) { el.textContent = "Clipper not detected on this PC. You can still choose a file below."; return; }
+  const h = document.createElement("div");
+  h.textContent = clips.length ? "Clips from your clipper (newest first). Pick one, check the caption, then approve below:" : "Clipper is running. No clips yet.";
+  el.appendChild(h);
+  clips.forEach(c => {
+    const b = document.createElement("button");
+    b.textContent = (c.name === loadedName && clipFile ? "✓ " : "") + c.name.replace(/\.mp4$/, "");
+    b.style.cssText = "display:block;font-weight:500;font-size:14px;padding:8px 12px;margin:4px 0;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis";
+    b.onclick = () => useClip(c);
+    el.appendChild(b);
+  });
+}
+async function useClip(c) {
+  try {
+    $("log").textContent = ""; log("Loading " + c.name + "...");
+    const r = await fetch(CLIPPER + "/clip?name=" + encodeURIComponent(c.name));
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const blob = await r.blob();
+    clipFile = new File([blob], c.name, { type: "video/mp4" });
+    $("file").value = ""; loadedName = c.name;
+    if (c.caption) $("caption").value = c.caption.trim();
+    $("log").textContent = ""; log("Loaded " + c.name + " (" + (blob.size/1048576).toFixed(1) + " MB). Nothing is posted until you press Approve.", "ok");
+    showClipper(); refresh();
+  } catch (e) { log("Couldn't load the clip: " + e.message, "bad"); }
+}
+async function pollClipper() {
+  if (!acct) return;
+  try {
+    const r = await fetch(CLIPPER + "/latest");
+    const d = await r.json();
+    clipperUp = true; clips = d.clips || [];
+    const newest = clips[0];
+    // A brand-new clip appeared while this page is open: load it (still needs your Approve click).
+    const fresh = newest && (Date.now()/1000 - newest.mtime) < 1800;   // made in the last 30 minutes
+    if (!posting && newest && seen !== null && newest.name !== seen) await useClip(newest);
+    else if (!posting && fresh && seen === null && !clipFile && !$("file").files.length) await useClip(newest);
+    seen = newest ? newest.name : "";
+  } catch (_) { clipperUp = false; }
+  showClipper();
+}
+setInterval(pollClipper, 4000);
+pollClipper();
+
+let posting = false;
+function busy(on){ posting = on; $("btnFb").disabled = on || !ready(); $("btnIg").disabled = on || !(ready() && acct.ig_id); }
 
 $("btnFb").onclick = async () => {
-  const f = $("file").files[0]; if (!f || !acct) return;
+  const f = theFile(); if (!f || !acct) return;
   busy(true); $("log").textContent = "";
   try {
     log("Posting to Facebook Page (" + (f.size/1048576).toFixed(1) + " MB)...");
@@ -113,7 +169,7 @@ $("btnFb").onclick = async () => {
 };
 
 $("btnIg").onclick = async () => {
-  const f = $("file").files[0]; if (!f || !acct || !acct.ig_id) return;
+  const f = theFile(); if (!f || !acct || !acct.ig_id) return;
   busy(true); $("log").textContent = "";
   try {
     log("Starting Instagram upload...");
